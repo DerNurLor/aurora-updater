@@ -1,0 +1,60 @@
+# Rust build output
+/target/
+**/target/
+*.rs.bk
+*.rlib
+*.rmeta
+*.o
+*.so
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+
+# Runtime data
+*.log
+*.lock.tmp
+*.pid
+*.sock
+/state/
+/cache/
+/backups/
+/dist/
+/build/
+state.json
+config.json
+progress.json
+resource-status.json
+transaction-v32.json
+auth-lifetime.json
+aur-plan.json
+
+# Credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+credentials.json
+credentials.toml
+/.cargo/credentials*
+
+# Local IDE configuration
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+
+# Archives and packages
+*.tar.gz
+*.tar.zst
+*.pkg.tar.*
+*.zip
+*.AppImage

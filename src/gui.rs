@@ -206,6 +206,19 @@ fn reader(
     rx
 }
 
+// A stable scroll ID preserves each page's position when navigating.
+fn page_scroll(page: Page) -> ScrollArea {
+    ScrollArea::vertical()
+        .id_salt(("main-page-ui-v6", page.name()))
+        .auto_shrink([false, false])
+}
+
+// Nested virtual lists must not inherit the unbounded height of a scrolling page.
+fn nested_scroll_height(viewport: f32, fraction: f32) -> f32 {
+    let viewport = viewport.max(1.0);
+    (viewport * fraction).clamp(120.0, 720.0).min(viewport)
+}
+
 fn monitored(source: &Source) -> bool {
     source.name.to_lowercase().contains("github")
 }
@@ -577,50 +590,57 @@ impl Aurora {
 
                 d::caption(ui, "   Update manager");
 
-                ui.add_space(16.0);
+                ScrollArea::vertical()
+                    .id_salt("sidebar-navigation-v36")
+                    .max_height((ui.available_height() - 70.0).max(1.0))
+                    .min_scrolled_height(0.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.add_space(16.0);
 
-                if d::nav(ui, Icon::Search, "Search commands", false, None) {
-                    self.open_commands();
-                }
+                        if d::nav(ui, Icon::Search, "Search commands", false, None) {
+                            self.open_commands();
+                        }
 
-                ui.add_space(13.0);
+                        ui.add_space(13.0);
 
-                d::caption(ui, "   Workspace");
+                        d::caption(ui, "   Workspace");
 
-                ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.spacing_mut().item_spacing.y = 2.0;
 
-                for page in [
-                    Page::Overview,
-                    Page::Updates,
-                    Page::Automation,
-                    Page::Activity,
-                ] {
-                    let count = if page == Page::Updates {
-                        Some(available_count(&self.state))
-                    } else {
-                        None
-                    };
+                        for page in [
+                            Page::Overview,
+                            Page::Updates,
+                            Page::Automation,
+                            Page::Activity,
+                        ] {
+                            let count = if page == Page::Updates {
+                                Some(available_count(&self.state))
+                            } else {
+                                None
+                            };
 
-                    if d::nav(ui, page.icon(), page.name(), self.page == page, count) {
-                        self.go(page);
-                    }
-                }
+                            if d::nav(ui, page.icon(), page.name(), self.page == page, count) {
+                                self.go(page);
+                            }
+                        }
 
-                ui.add_space(17.0);
+                        ui.add_space(17.0);
 
-                d::caption(ui, "   System");
+                        d::caption(ui, "   System");
 
-                for page in [
-                    Page::Sources,
-                    Page::Mirrors,
-                    Page::Packages,
-                    Page::Device,
-                    Page::Settings,
-                ] {
-                    if d::nav(ui, page.icon(), page.name(), self.page == page, None) {
-                        self.go(page);
-                    }
-                }
+                        for page in [
+                            Page::Sources,
+                            Page::Mirrors,
+                            Page::Packages,
+                            Page::Device,
+                            Page::Settings,
+                        ] {
+                            if d::nav(ui, page.icon(), page.name(), self.page == page, None) {
+                                self.go(page);
+                            }
+                        }
+                    });
 
                 ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
                     ui.add_space(6.0);
@@ -1139,6 +1159,8 @@ d::divider(ui);
 
             ScrollArea::vertical()
                 .id_salt("update-list")
+                .max_height(nested_scroll_height(ui.clip_rect().height(), 0.75))
+                .min_scrolled_height(0.0)
                 .auto_shrink([false, false])
                 .show_rows(ui, height, self.rows.len(), |ui, range| {
                     for i in range {
@@ -1275,56 +1297,61 @@ d::divider(ui);
 
                 d::divider(ui);
 
-                ui.add_space(10.0);
+                ScrollArea::vertical()
+                    .id_salt("package-details-v36")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.add_space(10.0);
 
-                d::icon(ui, Icon::Package, p.muted);
+                        d::icon(ui, Icon::Package, p.muted);
 
-                ui.label(
-                    RichText::new(package_name(&selection.raw))
-                        .size(19.0)
-                        .strong(),
-                );
-
-                d::section(ui, "Source");
-
-                ui.label(&selection.source);
-
-                d::section(ui, "Update information");
-
-                ui.label(&selection.raw);
-
-                d::section(ui, "Actions");
-
-                if ui.button("Copy package information").clicked() {
-                    ui.ctx().copy_text(selection.raw.clone());
-                }
-
-                if selection.source.contains("Pacman") || selection.source.contains("AUR") {
-                    let name = package_name(&selection.raw);
-
-                    if valid_package(name) {
-                        ui.hyperlink_to(
-                            "Search Arch packages",
-                            format!("https://archlinux.org/packages/?q={name}"),
+                        ui.label(
+                            RichText::new(package_name(&selection.raw))
+                                .size(19.0)
+                                .strong(),
                         );
 
-                        ui.hyperlink_to(
-                            "Search AUR",
-                            format!("https://aur.archlinux.org/packages?K={name}"),
-                        );
-                    }
-                }
+                        d::section(ui, "Source");
 
-                if selection.source.contains("GitHub") {
-                    d::caption(ui, "Release monitoring only. No automatic installation.");
-                }
+                        ui.label(&selection.source);
 
-                if selection.source.contains("AUR") {
-                    d::caption(
-                        ui,
-                        "Select AUR in the Update system dialog to install these updates.",
-                    );
-                }
+                        d::section(ui, "Update information");
+
+                        ui.label(&selection.raw);
+
+                        d::section(ui, "Actions");
+
+                        if ui.button("Copy package information").clicked() {
+                            ui.ctx().copy_text(selection.raw.clone());
+                        }
+
+                        if selection.source.contains("Pacman") || selection.source.contains("AUR") {
+                            let name = package_name(&selection.raw);
+
+                            if valid_package(name) {
+                                ui.hyperlink_to(
+                                    "Search Arch packages",
+                                    format!("https://archlinux.org/packages/?q={name}"),
+                                );
+
+                                ui.hyperlink_to(
+                                    "Search AUR",
+                                    format!("https://aur.archlinux.org/packages?K={name}"),
+                                );
+                            }
+                        }
+
+                        if selection.source.contains("GitHub") {
+                            d::caption(ui, "Release monitoring only. No automatic installation.");
+                        }
+
+                        if selection.source.contains("AUR") {
+                            d::caption(
+                                ui,
+                                "Select AUR in the Update system dialog to install these updates.",
+                            );
+                        }
+                    });
             });
     }
 
@@ -1774,7 +1801,11 @@ d::divider(ui);
 
         let height = if self.prefs.compact { 36.0 } else { 44.0 };
 
-        ScrollArea::vertical().id_salt("system-packages").show_rows(
+        ScrollArea::vertical()
+            .id_salt("system-packages")
+            .max_height(nested_scroll_height(ui.clip_rect().height(), 0.70))
+            .min_scrolled_height(0.0)
+            .show_rows(
             ui,
             height,
             filtered.len(),
@@ -2080,6 +2111,8 @@ d::divider(ui);
 
                 ScrollArea::both()
                     .id_salt("transaction-log")
+                    .max_height(nested_scroll_height(ui.clip_rect().height(), 0.65))
+                    .min_scrolled_height(0.0)
                     .stick_to_bottom(true)
                     .auto_shrink([false, false])
                     .show_rows(ui, 18.0, lines.len(), |ui, range| {
@@ -2102,7 +2135,10 @@ d::divider(ui);
                                         .color(p.muted),
                                 );
 
-                                ui.label(RichText::new(line).monospace().size(12.0).color(color));
+                                ui.add(
+                                    egui::Label::new(RichText::new(line).monospace().size(12.0).color(color))
+                                        .wrap_mode(egui::TextWrapMode::Extend),
+                                );
                             });
                         }
                     });
@@ -2262,6 +2298,7 @@ d::divider(ui);
         let mut action = None;
 
         egui::Window::new("Command menu")
+            .vscroll(true)
             .id(egui::Id::new("command-palette"))
             .anchor(Align2::CENTER_TOP, [0.0, 90.0])
             .default_width(440.0)
@@ -2351,6 +2388,7 @@ d::divider(ui);
         let mut cancelled = false;
 
         egui::Window::new("Update system")
+            .vscroll(true)
             .id(egui::Id::new("aurora-source-confirmation-v2"))
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .default_width(460.0)
@@ -2603,33 +2641,32 @@ impl eframe::App for Aurora {
 
         egui::CentralPanel::default()
             .frame(Frame::new().fill(p.surface).inner_margin(Margin::same(14)))
-            .show(ctx, |ui| match self.page {
-                Page::Updates => self.updates(ui),
-                Page::Packages => self.packages(ui),
-                Page::Activity => self.activity(ui),
+            .show(ctx, |ui| {
+                let page = self.page;
+                let width = d::remaining(ui);
+                let limit = if matches!(page, Page::Updates | Page::Packages | Page::Activity) {
+                    width
+                } else {
+                    width.min(1000.0)
+                };
 
-                page => {
-                    let content_width = d::remaining(ui).min(1000.0);
+                page_scroll(page).show(ui, |ui| {
+                    let page_width = (d::remaining(ui).min(limit) - 8.0).max(1.0);
+                    ui.set_max_width(page_width);
+                    ui.set_min_width(page_width);
 
-                    ScrollArea::vertical()
-                        .id_salt(("main-page-ui-v6", page.name()))
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            let page_width = (d::remaining(ui).min(content_width) - 8.0).max(1.0);
-                            ui.set_max_width(page_width);
-                            ui.set_min_width(page_width);
-
-                            match page {
-                                Page::Overview => self.overview(ui),
-                                Page::Automation => self.automation(ui),
-                                Page::Sources => self.sources(ui),
-                                Page::Mirrors => self.mirrors(ui),
-                                Page::Device => self.device(ui),
-                                Page::Settings => self.settings(ui),
-                                _ => {}
-                            }
-                        });
-                }
+                    match page {
+                        Page::Overview => self.overview(ui),
+                        Page::Updates => self.updates(ui),
+                        Page::Automation => self.automation(ui),
+                        Page::Activity => self.activity(ui),
+                        Page::Sources => self.sources(ui),
+                        Page::Mirrors => self.mirrors(ui),
+                        Page::Packages => self.packages(ui),
+                        Page::Device => self.device(ui),
+                        Page::Settings => self.settings(ui),
+                    }
+                });
             });
 
         crate::desktop::resize_handles(ctx);
@@ -2777,5 +2814,77 @@ mod tests {
         };
 
         assert_eq!(Palette::new(&prefs).accent, d::ACCENTS[0].1,);
+    }
+}
+
+#[cfg(test)]
+mod scroll_regression {
+    use super::*;
+
+    #[test]
+    fn v36_nested_height_is_bounded_even_in_small_windows() {
+        for height in [1.0, 40.0, 180.0, 580.0, 1600.0] {
+            for ratio in [0.65, 0.70, 0.75] {
+                let actual = nested_scroll_height(height, ratio);
+                assert!(actual > 0.0 && actual <= height && actual <= 720.0);
+            }
+        }
+        assert_eq!(nested_scroll_height(600.0, 0.75), 450.0);
+    }
+
+    #[test]
+    fn v36_all_pages_allow_content_to_exceed_viewport() {
+        for page in PAGES {
+            let ctx = egui::Context::default();
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(880.0, 580.0),
+                )),
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let area = page_scroll(page).show(ui, |ui| {
+                        for i in 0..100 {
+                            ui.label(format!("Diagnostic row {i}"));
+                        }
+                    });
+                    assert!(
+                        area.content_size.y > area.inner_rect.height(),
+                        "{} must have scrollable overflow",
+                        page.name()
+                    );
+                });
+            });
+        }
+    }
+
+    #[test]
+    fn v36_virtual_list_keeps_a_finite_row_budget() {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(880.0, 580.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                page_scroll(Page::Updates).show(ui, |ui| {
+                    ScrollArea::vertical()
+                        .id_salt("test-virtual-list")
+                        .max_height(nested_scroll_height(ui.clip_rect().height(), 0.75))
+                        .min_scrolled_height(0.0)
+                        .show_rows(ui, 30.0, 100_000, |ui, range| {
+                            assert!(range.len() < 100);
+                            for i in range {
+                                ui.label(format!("Package {i}"));
+                            }
+                        });
+                });
+            });
+        });
     }
 }

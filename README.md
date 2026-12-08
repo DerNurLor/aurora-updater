@@ -127,3 +127,7 @@ Maintained by DerNurLor.
 ## V3.4 development candidate
 
 See [Runtime and recovery design](docs/RUNTIME-V34.md) for the new event-driven runtime, build environment adapter, diagnostic recovery and performance tools. The 100 MiB PSS target is not yet certified.
+
+## V3.5 development candidate
+
+See [V3.5 runtime, recovery and deployment](docs/RUNTIME-V35.md). The existing regression CI runs the extended test suite.

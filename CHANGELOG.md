@@ -58,3 +58,11 @@
 - Streaming error classification, bounded read-only RPC retries and reviewed PGP import tool.
 - On-demand runtime resource profiler and regression CI.
 - Production deployment and end-to-end resource targets remain unverified.
+
+## V3.5 (development candidate)
+
+- Compact Activity, bounded history, lazy log processing and optional diagnostics.
+- Cancellable read-only source scans and immediate desktop Quit signal.
+- Arch mirror fallback/cooldown; existing privileged helper unchanged.
+- Explicit one-use AUR retry permit, verified signing subkey review.
+- Separate safe candidate deployment and rollback.

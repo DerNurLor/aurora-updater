@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 
 const MAX_PLAN_REQUESTS: usize = 40;
 const MAX_TARGETS: usize = 512;
-const MAX_GRAPH_PACKAGES: usize = 1024;
 const MAX_PLAN_SECONDS: u64 = 300;
 
 const RPC_URL: &str = "https://aur.archlinux.org/rpc/v5/info";
@@ -200,6 +199,10 @@ fn rpc_request(names: &[String], ipv4: bool, ipv6: bool) -> ResolveResult<Vec<Va
         "4".to_owned(),
         "--max-time".to_owned(),
         "15".to_owned(),
+        "--retry".to_owned(),
+        "2".to_owned(),
+        "--retry-max-time".to_owned(),
+        "10".to_owned(),
         "--max-filesize".to_owned(),
         "2097152".to_owned(),
         "--proto".to_owned(),

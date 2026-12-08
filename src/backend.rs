@@ -408,20 +408,6 @@ fn rotate_log() {
     }
 }
 
-pub fn log_tail() -> String {
-    let Ok(mut f) = File::open(file("updates.log")) else {
-        return String::new();
-    };
-
-    let length = f.metadata().map(|m| m.len()).unwrap_or(0);
-    let _ = f.seek(SeekFrom::Start(length.saturating_sub(65536)));
-
-    let mut bytes = Vec::new();
-    let _ = f.take(65536).read_to_end(&mut bytes);
-
-    String::from_utf8_lossy(&bytes).into_owned()
-}
-
 fn execute(state: &mut State, title: &str, program: &str, args: &[String]) -> Result<(), String> {
     resource::phase(state, title)?;
     state.status = title.into();
@@ -516,7 +502,18 @@ fn execute(state: &mut State, title: &str, program: &str, args: &[String]) -> Re
         append_log("[OK]");
         Ok(())
     } else {
-        Err(aur_resolver::command_error(title, &status.to_string()))
+        let mut error = aur_resolver::command_error(title, &status.to_string());
+        if title.starts_with("AUR —") {
+            if let Ok(writer) = tracker.lock() {
+                let summary = writer.findings.summary();
+                if !summary.is_empty() {
+                    append_log(&summary);
+                    error.push('\n');
+                    error.push_str(&summary);
+                }
+            }
+        }
+        Err(error)
     }
 }
 
@@ -774,6 +771,7 @@ pub fn launch_terminal(program: &str, args: &[&str]) -> Result<(), String> {
 // One authoritative progress snapshot, with independent framing for stdout and stderr.
 // A logging failure must never interrupt the child transaction.
 struct ProgressWriter {
+    findings: recovery::Findings,
     progress: crate::transfer::Progress,
     started: Instant,
     failed: bool,
@@ -782,6 +780,7 @@ struct ProgressWriter {
 impl ProgressWriter {
     fn new(attempt: i64, title: &str, targets: Vec<String>) -> Self {
         let mut writer = Self {
+            findings: recovery::Findings::default(),
             progress: crate::transfer::Progress::start(attempt, title, targets),
             started: Instant::now(),
             failed: false,
@@ -800,6 +799,7 @@ impl ProgressWriter {
         }
     }
     fn observe(&mut self, line: &[u8]) {
+        self.findings.observe(line);
         let elapsed = self.started.elapsed().as_millis().min(u64::MAX as u128) as u64;
         self.progress
             .observe_at(&String::from_utf8_lossy(line), elapsed);
@@ -1037,6 +1037,7 @@ fn run_aur(cfg: &Config, state: &mut State) -> Result<(), String> {
     // Never ask again or fall back to another authentication backend.
     let mut environment = vec![
         "GIT_TERMINAL_PROMPT=0".to_owned(),
+        "PATH=/usr/bin:/bin".to_owned(),
         "PAGER=cat".to_owned(),
         "SUDO_ASKPASS=/usr/bin/false".to_owned(),
     ];
@@ -1055,6 +1056,15 @@ fn run_aur(cfg: &Config, state: &mut State) -> Result<(), String> {
         return Err(format!("AUR helper not found: {executable}"));
     }
 
+    let wrapper = BuildWrapper::create()?;
+    args.extend([
+        "--makepkg".to_owned(),
+        wrapper
+            .0
+            .to_str()
+            .ok_or("Invalid makepkg wrapper path")?
+            .to_owned(),
+    ]);
     environment.push(executable);
 
     args.push("--".to_owned());
@@ -1086,3 +1096,32 @@ mod aur_resolver;
 
 #[path = "resource.rs"]
 pub(crate) mod resource;
+
+#[path = "recovery.rs"]
+mod recovery;
+
+// A fresh user-owned script exists only for this AUR transaction.
+// This is not a security sandbox and never elevates privileges.
+struct BuildWrapper(std::path::PathBuf);
+impl BuildWrapper {
+    fn create() -> Result<Self, String> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let path = file(&format!(".makepkg-v34-{}", std::process::id()));
+        let mut out = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o700)
+            .open(&path)
+            .map_err(|e| format!("Build environment adapter: {e}"))?;
+        let guard = Self(path);
+        out.write_all(include_bytes!("build_env.py"))
+            .map_err(|e| e.to_string())?;
+        out.sync_all().map_err(|e| e.to_string())?;
+        Ok(guard)
+    }
+}
+impl Drop for BuildWrapper {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}

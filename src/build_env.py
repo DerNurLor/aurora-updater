@@ -36,6 +36,11 @@ def environment(base, text, arch, jvm=Path('/usr/lib/jvm'), exists=Path.is_file)
     env=dict(base)
     for key in CLEAR: env.pop(key,None)
     env['PATH']=SYSTEM_PATH
+    # Keep English build output while preserving Unicode
+    # filenames and native encodings in build tools.
+    env['LANG']='C.UTF-8'
+    env['LC_ALL']='C.UTF-8'
+    env['LANGUAGE']='C'
     # Prefer distribution tools; makepkg/PKGBUILD can still intentionally override.
     if exists(Path('/usr/bin/rustc')) and exists(Path('/usr/bin/cargo')):
         env.update(RUSTC='/usr/bin/rustc',CARGO='/usr/bin/cargo',RUSTC_WRAPPER='',RUSTC_WORKSPACE_WRAPPER='')

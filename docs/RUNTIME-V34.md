@@ -74,3 +74,10 @@ transaction lock model are unchanged. Strict root broker isolation, full
 sandboxed AUR builds, automatic verified upstream-key discovery, automatic
 retry of source downloads inside makepkg, complete lazy loading and runtime
 end-to-end performance certification are not implemented by this candidate.
+
+### UTF-8 build environment
+
+Package builds use the C.UTF-8 locale to preserve Unicode
+filenames while retaining predictable English diagnostics.
+The parent package-manager locale and the user's global
+locale settings are not modified.

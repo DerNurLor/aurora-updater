@@ -123,3 +123,7 @@ Do not run the graphical application as root.
 Experimental development preview.
 
 Maintained by DerNurLor.
+
+## V3.4 development candidate
+
+See [Runtime and recovery design](docs/RUNTIME-V34.md) for the new event-driven runtime, build environment adapter, diagnostic recovery and performance tools. The 100 MiB PSS target is not yet certified.

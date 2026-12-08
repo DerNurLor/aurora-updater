@@ -50,3 +50,11 @@
 - Dependency graph projection
 - Conflict analysis
 - Package-plan verification
+
+## V3.4 development candidate
+
+- Event-driven GUI/daemon wakeups and bounded incremental log reads.
+- Per-makepkg distribution toolchain environment and exact JDK selection.
+- Streaming error classification, bounded read-only RPC retries and reviewed PGP import tool.
+- On-demand runtime resource profiler and regression CI.
+- Production deployment and end-to-end resource targets remain unverified.

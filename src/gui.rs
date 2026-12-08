@@ -123,6 +123,8 @@ fn reader(ctx: egui::Context) -> Receiver<Snapshot> {
         let mut previous_log = None;
         let mut previous_progress = None;
         let mut first = true;
+        let mut wake = crate::runtime::Wake::new();
+        let mut tail = crate::runtime::LogTail::default();
 
         loop {
             let current_state = signature("state.json");
@@ -136,7 +138,9 @@ fn reader(ctx: egui::Context) -> Receiver<Snapshot> {
             };
 
             let log = if first || current_log != previous_log {
-                Some(crate::transfer::clean_terminal(&backend::log_tail()))
+                Some(crate::transfer::clean_terminal(
+                    &tail.read(&file("updates.log")),
+                ))
             } else {
                 None
             };
@@ -173,7 +177,18 @@ fn reader(ctx: egui::Context) -> Receiver<Snapshot> {
                 ctx.request_repaint();
             }
 
-            thread::sleep(Duration::from_millis(750));
+            wake.wait(
+                Duration::from_secs(5),
+                &[
+                    "state.json",
+                    "updates.log",
+                    "transaction-progress.json",
+                    "tray-navigation.json",
+                    "tray-close",
+                ],
+            );
+            // Coalesce bursts of compiler output without polling at idle.
+            thread::sleep(Duration::from_millis(250));
         }
     });
 
@@ -225,7 +240,7 @@ pub struct Aurora {
     receiver: Receiver<Snapshot>,
     installed: HashSet<String>,
     log: String,
-
+    runtime_sample: String,
     admin: Access,
 
     page: Page,
@@ -277,6 +292,7 @@ impl Aurora {
             receiver: reader(cc.egui_ctx.clone()),
             installed: HashSet::new(),
             log: String::new(),
+            runtime_sample: String::new(),
 
             admin: Access::new(),
 
@@ -363,11 +379,15 @@ impl Aurora {
             }
 
             if let Some(state) = snapshot.state {
+                let packages_changed = self.state.installed != state.installed;
+                let sources_changed = self.state.sources != state.sources;
                 self.state = state;
-
-                self.installed = self.state.installed.iter().cloned().collect();
-
-                self.rebuild_rows();
+                if packages_changed {
+                    self.installed = self.state.installed.iter().cloned().collect();
+                }
+                if sources_changed {
+                    self.rebuild_rows();
+                }
             }
 
             if let Some(log) = snapshot.log {
@@ -1170,7 +1190,7 @@ d::divider(ui);
 
                                 ui.painter().line_segment(
                                     [rect.left_bottom(), rect.right_bottom()],
-                                    Stroke::new(0.5, p.border),
+                                    Stroke::new(0.5_f32, p.border),
                                 );
 
                                 let response = response
@@ -1860,6 +1880,16 @@ d::divider(ui);
         let p = d::palette(ui);
 
         d::heading(ui, "Activity", "Transaction output and diagnostics.");
+        if ui.button("Measure GUI memory").clicked() {
+            self.runtime_sample = crate::runtime::own_memory();
+        }
+        if !self.runtime_sample.is_empty() {
+            d::caption(ui, &self.runtime_sample);
+        }
+        d::caption(
+            ui,
+            "Use tools/profile_runtime.py for the combined GUI, daemon and authorization budget.",
+        );
         ui.label(format!(
             "Administrator session: {}",
             crate::lifetime::status()
@@ -2024,7 +2054,7 @@ d::divider(ui);
                         ui.painter().circle_stroke(
                             rect.center(),
                             11.0,
-                            Stroke::new(1.5, d::palette(ui).text),
+                            Stroke::new(1.5_f32, d::palette(ui).text),
                         );
                     }
 
@@ -2484,17 +2514,14 @@ impl eframe::App for Aurora {
         self.command_menu(ctx);
         self.confirmation(ctx);
 
-        ctx.request_repaint_after(
-            if self.admin.busy()
-                || self.transfer.busy()
-                || self.source_editor.busy()
-                || self.state.busy
-            {
-                Duration::from_millis(150)
-            } else {
-                Duration::from_secs(5)
-            },
-        );
+        if self.admin.busy() || self.transfer.busy() || self.source_editor.busy() {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        } else if self.state.busy {
+            ctx.request_repaint_after(Duration::from_millis(500));
+        } else if matches!(self.page, Page::Settings | Page::Activity) {
+            // Authorization status can expire without a state.json update.
+            ctx.request_repaint_after(Duration::from_secs(5));
+        }
     }
 }
 

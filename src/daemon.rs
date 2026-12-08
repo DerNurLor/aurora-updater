@@ -109,6 +109,18 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut last_scan: Option<Instant> = None;
     let mut session: Option<crate::lifetime::Session> = None;
+    let mut wake = crate::runtime::Wake::new();
+    const EVENTS: &[&str] = &[
+        "state.json",
+        "config.json",
+        "request-check",
+        "request-update",
+        "request-mirrors",
+        "request-auth",
+        "request-auth-close",
+        "tray-exit",
+        "automation-paused",
+    ];
 
     loop {
         if FileExt::try_lock_exclusive(&gate).is_err() {
@@ -241,7 +253,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 
         FileExt::unlock(&gate)?;
 
-        thread::sleep(Duration::from_secs(2));
+        wake.wait(Duration::from_secs(10), EVENTS);
     }
 }
 

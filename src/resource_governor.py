@@ -148,7 +148,7 @@ def main_run(directory,attempt,command):
     if name!='Unrestricted' and available<1536*1024**2: raise RuntimeError('insufficient available memory to start AUR')
     # Use the same embedded source as the scoped child, supplied by the Rust caller.
     source=command.pop(0)
-    flags=['/usr/bin/systemd-run','--user','--scope','--quiet','--collect','--expand-environment=no','--unit='+UNIT,'-p','CPUAccounting=yes','-p','MemoryAccounting=yes','-p','IOAccounting=yes','-p',f'CPUWeight={weight}','-p',f'IOWeight={weight}']
+    flags=['/usr/bin/systemd-run','--user','--scope','--quiet','--collect','--expand-environment=no','--unit='+UNIT,'-p','MemoryAccounting=yes','-p','IOAccounting=yes','-p',f'CPUWeight={weight}','-p',f'IOWeight={weight}']
     if quota is not None: flags+=['-p',f'CPUQuota={quota}%','-p',f'MemoryHigh={budget}']
     flags+=['--',sys.executable,'-c',source,'inner',str(quota or 0),str(budget or 0),str(jobs or 0),str(nice),str(weight),*command]
     tele=directory/'resource-status.json'; good=0; last_usage=None; last_time=None; current=quota; current_weight=weight; last_host=None; last_oom=None
@@ -223,7 +223,7 @@ def probe(source):
     unit=f'aurora-arg-probe-{os.getpid()}.scope'
     with tempfile.TemporaryDirectory(prefix='aurora-arg-probe-') as name:
         folder=Path(name)
-        args=['/usr/bin/systemd-run','--user','--scope','--quiet','--collect','--expand-environment=no','--unit='+unit,'-p','CPUQuota=50%','-p','MemoryHigh=128M','-p','CPUWeight=20','-p','IOWeight=20','-p','CPUAccounting=yes','-p','MemoryAccounting=yes','-p','IOAccounting=yes','--',sys.executable,'-c',source,'probe-child',unit,name]
+        args=['/usr/bin/systemd-run','--user','--scope','--quiet','--collect','--expand-environment=no','--unit='+unit,'-p','CPUQuota=50%','-p','MemoryHigh=128M','-p','CPUWeight=20','-p','IOWeight=20','-p','MemoryAccounting=yes','-p','IOAccounting=yes','--',sys.executable,'-c',source,'probe-child',unit,name]
         proc=subprocess.Popen(args,stdin=subprocess.DEVNULL)
         deadline=time.monotonic()+12
         try:

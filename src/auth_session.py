@@ -59,12 +59,12 @@ def private_tty(function):
             if got:
                 code = os.waitstatus_to_exitcode(status)
                 return code if code >= 0 else 128-code
-            if select.select([master], [], [], .2)[0]:
+            if select.select([master], [], [], 1.0)[0]:
                 try:
-                    if not os.read(master, 16384): time.sleep(.1)
+                    if not os.read(master, 16384): time.sleep(.5)
                 except OSError as exc:
                     if exc.errno != errno.EIO: raise
-                    time.sleep(.1)
+                    time.sleep(.5)
     finally:
         os.close(master)
 

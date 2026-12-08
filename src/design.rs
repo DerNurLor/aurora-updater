@@ -179,7 +179,7 @@ pub fn apply(ctx: &egui::Context, prefs: &Preferences) {
         Theme::Light => egui::Visuals::light(),
     };
 
-    let border_width = if prefs.contrast { 1.5 } else { 1.0 };
+    let border_width: f32 = if prefs.contrast { 1.5 } else { 1.0 };
 
     visuals.panel_fill = p.surface;
     visuals.window_fill = p.elevated;
@@ -198,14 +198,14 @@ pub fn apply(ctx: &egui::Context, prefs: &Preferences) {
     visuals.popup_shadow = Default::default();
 
     visuals.selection.bg_fill = p.hover;
-    visuals.selection.stroke = Stroke::new(1.0, p.accent);
+    visuals.selection.stroke = Stroke::new(1.0_f32, p.accent);
 
     let mut neutral = visuals.widgets.noninteractive;
 
     neutral.bg_fill = p.elevated;
     neutral.weak_bg_fill = p.elevated;
     neutral.bg_stroke = Stroke::new(border_width, p.border);
-    neutral.fg_stroke = Stroke::new(1.0, p.text);
+    neutral.fg_stroke = Stroke::new(1.0_f32, p.text);
     neutral.corner_radius = CornerRadius::same(6);
     neutral.expansion = 0.0;
 
@@ -214,19 +214,19 @@ pub fn apply(ctx: &egui::Context, prefs: &Preferences) {
     let mut inactive = neutral;
     inactive.bg_fill = p.elevated;
     inactive.weak_bg_fill = p.elevated;
-    inactive.fg_stroke = Stroke::new(1.0, p.secondary);
+    inactive.fg_stroke = Stroke::new(1.0_f32, p.secondary);
 
     visuals.widgets.inactive = inactive;
 
     let mut hovered = inactive;
     hovered.bg_fill = p.hover;
     hovered.weak_bg_fill = p.hover;
-    hovered.fg_stroke = Stroke::new(1.0, p.text);
+    hovered.fg_stroke = Stroke::new(1.0_f32, p.text);
 
     visuals.widgets.hovered = hovered;
 
     let mut active = hovered;
-    active.bg_stroke = Stroke::new(1.0, p.accent);
+    active.bg_stroke = Stroke::new(1.0_f32, p.accent);
 
     visuals.widgets.active = active;
     visuals.widgets.open = active;
@@ -285,20 +285,15 @@ pub enum Icon {
     History,
     Settings,
     Search,
-    Shield,
     Check,
     Warning,
     Package,
-    Chevron,
-    Plus,
     Close,
-    Arrow,
-    Terminal,
     Menu,
 }
 
 pub fn draw_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
-    let s = Stroke::new(1.4, color);
+    let s = Stroke::new(1.4_f32, color);
 
     let point = |x: f32, y: f32| -> Pos2 {
         pos2(
@@ -445,27 +440,6 @@ pub fn draw_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             line(15.0, 15.0, 21.0, 21.0);
         }
 
-        Icon::Shield => {
-            let pts = [
-                (12.0, 2.0),
-                (21.0, 6.0),
-                (20.0, 15.0),
-                (16.0, 20.0),
-                (12.0, 22.0),
-                (8.0, 20.0),
-                (4.0, 15.0),
-                (3.0, 6.0),
-                (12.0, 2.0),
-            ];
-
-            for pair in pts.windows(2) {
-                line(pair[0].0, pair[0].1, pair[1].0, pair[1].1);
-            }
-
-            line(8.0, 12.0, 11.0, 15.0);
-            line(11.0, 15.0, 16.0, 9.0);
-        }
-
         Icon::Check => {
             circle(12.0, 12.0, 9.0);
             line(7.0, 12.0, 10.0, 15.0);
@@ -485,32 +459,9 @@ pub fn draw_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             line(15.0, 5.0, 15.0, 10.0);
         }
 
-        Icon::Chevron => {
-            line(9.0, 6.0, 15.0, 12.0);
-            line(15.0, 12.0, 9.0, 18.0);
-        }
-
-        Icon::Plus => {
-            line(12.0, 5.0, 12.0, 19.0);
-            line(5.0, 12.0, 19.0, 12.0);
-        }
-
         Icon::Close => {
             line(6.0, 6.0, 18.0, 18.0);
             line(18.0, 6.0, 6.0, 18.0);
-        }
-
-        Icon::Arrow => {
-            line(5.0, 12.0, 19.0, 12.0);
-            line(13.0, 6.0, 19.0, 12.0);
-            line(13.0, 18.0, 19.0, 12.0);
-        }
-
-        Icon::Terminal => {
-            square(2.0, 4.0, 22.0, 20.0, 2);
-            line(6.0, 8.0, 10.0, 12.0);
-            line(10.0, 12.0, 6.0, 16.0);
-            line(13.0, 16.0, 18.0, 16.0);
         }
 
         Icon::Menu => {
@@ -544,7 +495,7 @@ pub fn nav(ui: &mut Ui, kind: Icon, text: &str, selected: bool, count: Option<us
     }
 
     if response.has_focus() {
-        painter.rect_stroke(rect, 5, Stroke::new(1.0, p.accent), StrokeKind::Inside);
+        painter.rect_stroke(rect, 5, Stroke::new(1.0_f32, p.accent), StrokeKind::Inside);
     }
 
     let icon_rect =
@@ -594,7 +545,7 @@ pub fn action(ui: &mut Ui, text: &str, primary: bool, enabled: bool) -> Response
             ] {
                 visual.bg_fill = p.accent;
                 visual.weak_bg_fill = p.accent;
-                visual.fg_stroke = Stroke::new(1.0, Color32::WHITE);
+                visual.fg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
                 visual.bg_stroke = Stroke::NONE;
             }
         }
@@ -632,7 +583,7 @@ pub fn toggle(ui: &mut Ui, value: &mut bool) -> Response {
         track,
         9,
         Stroke::new(
-            1.0,
+            1.0_f32,
             if response.has_focus() {
                 p.accent
             } else {
@@ -662,7 +613,7 @@ pub fn divider(ui: &mut Ui) {
 
     ui.painter().line_segment(
         [rect.left_center(), rect.right_center()],
-        Stroke::new(1.0, color),
+        Stroke::new(1.0_f32, color),
     );
 }
 
@@ -823,7 +774,7 @@ pub fn panel<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
 
     Frame::new()
         .fill(p.elevated)
-        .stroke(Stroke::new(1.0, p.border))
+        .stroke(Stroke::new(1.0_f32, p.border))
         .corner_radius(8)
         .inner_margin(Margin::same(14))
         .show(ui, contents)

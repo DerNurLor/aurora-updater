@@ -169,7 +169,7 @@ class Controller:
         self.status.write('ready')
         emit('READY')
         while self.refresh('ready'):
-            action = self.protocol.next(1)
+            action = self.protocol.next(5)
             if action is None: continue
             if action == 'close': return 0
             code = self.job(action)

@@ -757,6 +757,7 @@ impl Progress {
         }
     }
 
+    #[cfg(test)]
     pub fn parse(raw: &str) -> Self {
         let clean = clean_terminal(raw);
 

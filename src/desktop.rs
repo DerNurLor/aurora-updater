@@ -527,6 +527,7 @@ pub fn start_tray() {
         };
 
         runtime.block_on(async {
+            let mut wake = crate::runtime::Wake::new();
             loop {
                 let mut state: State = read("state.json");
                 let mut signature = state_signature();
@@ -534,15 +535,39 @@ pub fn start_tray() {
 
                 match previous.clone().spawn().await {
                     Ok(handle) => loop {
-                        tokio::time::sleep(Duration::from_secs(2)).await;
+                        wake = match tokio::task::spawn_blocking(move || {
+                            wake.wait(
+                                Duration::from_secs(10),
+                                &[
+                                    "state.json",
+                                    "transaction-progress.json",
+                                    "automation-paused",
+                                    "tray-exit",
+                                ],
+                            );
+                            wake
+                        })
+                        .await
+                        {
+                            Ok(w) => w,
+                            Err(_) => crate::runtime::Wake::new(),
+                        };
+                        tokio::time::sleep(Duration::from_millis(250)).await;
 
                         let current = state_signature();
 
-                        if current != signature {
+                        let changed = current != signature;
+                        if changed {
                             state = read("state.json");
                             signature = current;
                         }
-
+                        if !changed
+                            && !state.busy
+                            && previous.paused == paused()
+                            && previous.exiting == exit_requested()
+                        {
+                            continue;
+                        }
                         let next = AuroraTray::from_state(&state);
 
                         if next != previous {
@@ -600,7 +625,7 @@ fn window_control(ui: &mut Ui, kind: Control, tooltip: &str) -> bool {
     }
 
     if response.has_focus() {
-        painter.rect_stroke(rect, 5, Stroke::new(1.0, p.accent), StrokeKind::Inside);
+        painter.rect_stroke(rect, 5, Stroke::new(1.0_f32, p.accent), StrokeKind::Inside);
     }
 
     let color = if response.hovered() && kind == Control::Close {
@@ -611,7 +636,7 @@ fn window_control(ui: &mut Ui, kind: Control, tooltip: &str) -> bool {
         p.secondary
     };
 
-    let stroke = Stroke::new(1.2, color);
+    let stroke = Stroke::new(1.2_f32, color);
 
     let center = rect.center();
 

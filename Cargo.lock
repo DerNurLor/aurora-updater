@@ -170,6 +170,7 @@ dependencies = [
  "eframe",
  "fs2",
  "ksni",
+ "libc",
  "serde",
  "serde_json",
  "tokio",

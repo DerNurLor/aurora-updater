@@ -1,3 +1,4 @@
+mod activity;
 mod admin;
 mod backend;
 mod daemon;
@@ -9,6 +10,7 @@ mod model;
 mod quick;
 mod runtime;
 mod schedule_ui;
+mod shutdown;
 mod source_editor;
 mod transfer;
 

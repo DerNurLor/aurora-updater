@@ -1668,8 +1668,8 @@ impl TransferCenter {
         if !state.busy {
             return;
         }
-        egui::CollapsingHeader::new("Current operation")
-            .default_open(true)
+        egui::CollapsingHeader::new("Operation details")
+            .default_open(false)
             .show(ui, |ui| {
                 ScrollArea::vertical()
                     .id_salt("activity-transaction-monitor")
@@ -1830,7 +1830,9 @@ impl Progress {
             ui.horizontal_wrapped(|ui| {
                 ui.label(format!("Rate: {speed}"));
                 ui.label(format!("Received: {amount}"));
-                ui.label(format!("Download ETA: {eta}"));
+                if !eta.is_empty() && eta != "—" && eta != "--:--:--" {
+                    ui.label(format!("Download ETA: {eta}"));
+                }
             });
             if !self.planned_size.is_empty() {
                 d::caption(ui, format!("Planned download: {}", self.planned_size));
@@ -1838,14 +1840,7 @@ impl Progress {
         } else if self.phase == "Installing packages" {
             if let (Some(rate), Some(eta)) = (self.install_rate, self.install_eta) {
                 d::caption(ui, format!("Observed average: {:.1} packages/min · estimated step remaining: {}m {:02}s", rate * 60.0, eta / 60, eta % 60));
-            } else {
-                d::caption(
-                    ui,
-                    "Installation rate and ETA: waiting for enough package-count samples",
-                );
             }
-        } else {
-            d::caption(ui, "Total remaining time: unavailable from package tool");
         }
         if details {
             if !self.active.is_empty() {

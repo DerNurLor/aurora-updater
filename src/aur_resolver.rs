@@ -282,7 +282,7 @@ fn rpc_info(names: &[String], prefer_ipv4: bool) -> ResolveResult<(Vec<Value>, S
         )),
 
         Err(first_error) => {
-            thread::sleep(Duration::from_secs(2));
+            crate::shutdown::scan_delay(Duration::from_secs(2));
 
             rpc_request(names, true, false)
                 .map(|values| (values, "IPv4 / HTTP 1.1 fallback".into()))
@@ -397,7 +397,7 @@ fn update_list(helper: &str) -> ResolveResult<UpdateList> {
                     break;
                 }
 
-                thread::sleep(Duration::from_secs(if attempt == 0 { 2 } else { 5 }));
+                crate::shutdown::scan_delay(Duration::from_secs(if attempt == 0 { 2 } else { 5 }));
             }
         }
     }
@@ -539,7 +539,7 @@ fn get_plan(targets: &[String], budget: &mut Budget) -> ResolveResult<Plan> {
                     break;
                 }
 
-                thread::sleep(Duration::from_secs(if attempt == 0 { 2 } else { 5 }));
+                crate::shutdown::scan_delay(Duration::from_secs(if attempt == 0 { 2 } else { 5 }));
             }
         }
     }
@@ -886,6 +886,39 @@ fn installation_failure(report: &Report) -> String {
     }
 }
 
+fn target_versions(report: &Report, targets: &[String]) -> Vec<(String, String)> {
+    let mut versions: Vec<_> = targets
+        .iter()
+        .filter_map(|name| {
+            report
+                .expected_versions
+                .get(name)
+                .map(|version| (name.clone(), version.clone()))
+        })
+        .collect();
+    versions.sort();
+    versions.dedup();
+    versions
+}
+
+pub(super) fn retry_guard(state: &mut State, report: &mut Report) -> ResolveResult<()> {
+    let current = target_versions(report, &report.accepted);
+    if let Some(memo) = state.aur_failure.as_ref() {
+        if crate::activity::same_plan(memo, &current, report.accepted.len()) {
+            if !crate::activity::take_retry(memo.attempt) {
+                let error=format!("AUR retry paused: same pending target versions as the previous verified failed build ({}). Review Activity and allow one retry after correcting the cause.",memo.category);
+                report.error = error.clone();
+                persist(state, report)?;
+                return Err(error);
+            }
+            append_log("[RECOVERY] Explicit one-use retry permit accepted");
+        } else {
+            let _ = std::fs::remove_file(file("aur-retry-once.json"));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn finish(
     state: &mut State,
     mut report: Report,
@@ -942,6 +975,23 @@ pub(super) fn finish(
         Err(e) => report
             .error
             .push_str(&format!("\nPost-install verification failed: {e}")),
+    }
+    if report.verification_succeeded {
+        if !report.installation_succeeded
+            && report.installation_started
+            && !report.pending_after.is_empty()
+        {
+            let targets = target_versions(&report, &report.pending_after);
+            if targets.len() == report.pending_after.len() {
+                state.aur_failure = Some(crate::activity::FailureMemo {
+                    attempt: state.last_attempt,
+                    targets,
+                    category: crate::activity::summary("error", &report.error),
+                });
+            }
+        } else if report.installation_succeeded {
+            state.aur_failure = None;
+        }
     }
     persist(state, &report)?;
     append_log(&summarize(&report));
@@ -1143,7 +1193,7 @@ pub(super) fn require_current_system() -> ResolveResult<()> {
             }
         }
         if attempt == 0 {
-            thread::sleep(Duration::from_secs(2));
+            crate::shutdown::scan_delay(Duration::from_secs(2));
         }
     }
     if !current {

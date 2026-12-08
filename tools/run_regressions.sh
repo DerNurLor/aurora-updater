@@ -18,3 +18,7 @@ compile(body,'native-panel','exec'); Path(sys.argv[1]).write_text(body)
 PY
 python3 "$TMP/native-panel.py" --self-test
 python3 tests/test_v34.py
+
+python3 tests/test_build_locale.py
+python3 tests/test_v35.py
+python3 tests/test_deployment_v35.py

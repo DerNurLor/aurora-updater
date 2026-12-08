@@ -332,6 +332,7 @@ pub(crate) fn recover(state: &mut State) -> Result<(), String> {
     quiescent()?;
     let existing = load()?;
     if let Some(j) = existing.filter(|j| j.attempt == state.last_attempt) {
+        let recovered_action = j.action.clone();
         if j.completed {
             state.result_kind = j.result_kind;
             state.last_result = j.last_result;
@@ -353,11 +354,13 @@ pub(crate) fn recover(state: &mut State) -> Result<(), String> {
             }
             close(state)?;
         }
+        crate::activity::remember(state, &recovered_action);
     } else {
         state.result_kind = "error".into();
         state.last_result =
             "Previous operation interrupted; no matching recovery journal. Inspect logs.".into();
     }
+    state.active_action.clear();
     state.busy = false;
     state.status = "Ready".into();
     durable("state.json", state)
@@ -425,7 +428,7 @@ pub(crate) fn activity_ui(ui: &mut eframe::egui::Ui, state: &State) {
             .is_some_and(|t| t <= now + 2.0 && now - t <= 15.0);
     if fresh {
         eframe::egui::CollapsingHeader::new("Resource Governor")
-            .default_open(true)
+            .default_open(false)
             .show(ui, |ui| {
                 ui.label(format!(
                     "{} · {}",

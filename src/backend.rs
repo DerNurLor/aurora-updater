@@ -20,15 +20,15 @@ struct Output {
 }
 
 fn capture(program: &str, args: &[&str], timeout: u64) -> Result<Output, String> {
-    let output = Command::new("/usr/bin/timeout")
+    let mut command = Command::new("/usr/bin/timeout");
+    command
         .arg("--kill-after=5s")
         .arg(format!("{timeout}s"))
         .arg(program)
         .args(args)
         .env("LC_ALL", "C")
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("{program}: {e}"))?;
+        .stdin(Stdio::null());
+    let output = crate::shutdown::output(&mut command).map_err(|e| format!("{program}: {e}"))?;
 
     Ok(Output {
         code: output.status.code().unwrap_or(-1),
@@ -311,7 +311,7 @@ pub fn scan(cfg: &Config, state: &mut State) {
     let mut workers = Vec::new();
 
     if cfg.pacman {
-        workers.push(thread::spawn(|| {
+        workers.push(crate::shutdown::scan_worker(|| {
             if exists("checkupdates") {
                 source("Pacman / Arch / CachyOS", "checkupdates", &[], true, &[2])
             } else {
@@ -323,7 +323,7 @@ pub fn scan(cfg: &Config, state: &mut State) {
     if cfg.aur {
         let helper = aur_helper_for(cfg);
 
-        workers.push(thread::spawn(move || match helper {
+        workers.push(crate::shutdown::scan_worker(move || match helper {
             Some(helper) => aur_resolver::scan_source(helper),
 
             None => unavailable("AUR", "selected paru or yay helper"),
@@ -331,17 +331,19 @@ pub fn scan(cfg: &Config, state: &mut State) {
     }
 
     if cfg.flatpak_user {
-        workers.push(thread::spawn(|| flatpak_check("--user", "Flatpak / User")));
+        workers.push(crate::shutdown::scan_worker(|| {
+            flatpak_check("--user", "Flatpak / User")
+        }));
     }
 
     if cfg.flatpak_system {
-        workers.push(thread::spawn(|| {
+        workers.push(crate::shutdown::scan_worker(|| {
             flatpak_check("--system", "Flatpak / System")
         }));
     }
 
     if cfg.snap {
-        workers.push(thread::spawn(|| {
+        workers.push(crate::shutdown::scan_worker(|| {
             let mut s = source("Snap", "snap", &["refresh", "--list"], true, &[]);
 
             s.items
@@ -353,13 +355,13 @@ pub fn scan(cfg: &Config, state: &mut State) {
 
     if !cfg.github.trim().is_empty() {
         let repos = cfg.github.clone();
-        workers.push(thread::spawn(move || github_check(&repos)));
+        workers.push(crate::shutdown::scan_worker(move || github_check(&repos)));
     }
 
-    let hardware = thread::spawn(system_information);
-    let packages = thread::spawn(candidates);
+    let hardware = crate::shutdown::scan_worker(system_information);
+    let packages = crate::shutdown::scan_worker(candidates);
 
-    state.sources = workers
+    let sources = workers
         .into_iter()
         .map(|worker| {
             worker.join().unwrap_or_else(|_| Source {
@@ -370,11 +372,21 @@ pub fn scan(cfg: &Config, state: &mut State) {
         })
         .collect();
 
-    if let Ok(info) = hardware.join() {
+    let info = hardware.join();
+    let inventory = packages.join();
+    if crate::desktop::exit_requested() {
+        // Discard incomplete snapshots; preserve last verified source and inventory information.
+        state.busy = false;
+        state.status = "Ready".into();
+        let _ = write("state.json", state);
+        eprintln!("Aurora: source discovery cancelled for shutdown");
+        return;
+    }
+    state.sources = sources;
+    if let Ok(info) = info {
         state.hardware = info;
     }
-
-    if let Ok((kernels, drivers, installed)) = packages.join() {
+    if let Ok((kernels, drivers, installed)) = inventory {
         state.kernels = kernels;
         state.drivers = drivers;
         state.installed = installed;
@@ -546,24 +558,72 @@ fn root(
     execute(state, title, program, &command)
 }
 
-fn mirrors(cfg: &Config, state: &mut State, automatic: bool) -> Result<(), String> {
+#[path = "mirror_policy.rs"]
+mod mirror_policy;
+
+fn mirrors(cfg: &Config, state: &mut State, automatic: bool, explicit: bool) -> Result<(), String> {
+    let path = Path::new(mirror_policy::ARCH_LIST);
+    let before = mirror_policy::snapshot(path).ok();
+    // Automatic optimization is opt-in via the existing mirror_before setting.
+    // Do not repeatedly rank a recently updated, syntactically valid Arch list.
+    let policy = mirror_policy::decision(
+        explicit,
+        before.is_some(),
+        mirror_policy::recent(path, std::time::SystemTime::now()),
+        state.mirror_retry_after,
+        Local::now().timestamp(),
+    );
+    if policy == mirror_policy::Decision::Recent {
+        append_log("[MIRRORS] Arch mirror list is recent; optimization skipped");
+    } else if policy == mirror_policy::Decision::Cooldown {
+        state.mirror_notice = "Mirror optimization temporarily deferred after a network failure; existing Arch list retained.".into();
+        append_log(&format!("[WARNING] {}", state.mirror_notice));
+    } else {
+        if !exists("reflector") {
+            return Err("Reflector not installed".into());
+        }
+        let args = vec![
+            cfg.countries.clone(),
+            cfg.mirror_sort.clone(),
+            cfg.mirror_latest.to_string(),
+            cfg.mirror_count.to_string(),
+            cfg.mirror_age.to_string(),
+        ];
+        if let Err(e) = root(state, "Ranking Arch mirrors", "mirrors", &args, automatic) {
+            let preserved = before
+                .as_ref()
+                .is_some_and(|old| mirror_policy::snapshot(path).ok().as_ref() == Some(old));
+            if !mirror_policy::transient(&e) || !preserved {
+                return Err(e);
+            }
+            state.mirror_retry_after = Local::now().timestamp() + 3600;
+            state.mirror_notice = "Mirror status service temporarily unavailable; existing Arch mirror list preserved. Connectivity will be checked by the next package operation.".into();
+            append_log(&format!("[WARNING] {}\n{e}", state.mirror_notice));
+            let _ = write("state.json", state);
+        } else {
+            state.mirror_retry_after = 0;
+        }
+    }
     if cfg.cachy_mirrors && exists("cachyos-rate-mirrors") {
-        root(state, "Ranking CachyOS mirrors", "cachy", &[], automatic)?;
+        // Separate provider. No Arch fallback is applied to an unknown CachyOS failure.
+        let fresh = [
+            "/etc/pacman.d/cachyos-mirrorlist",
+            "/etc/pacman.d/cachyos-v3-mirrorlist",
+            "/etc/pacman.d/cachyos-v4-mirrorlist",
+        ]
+        .iter()
+        .all(|name| {
+            let path = Path::new(name);
+            mirror_policy::snapshot(path).is_ok()
+                && mirror_policy::recent(path, std::time::SystemTime::now())
+        });
+        if explicit || !fresh {
+            root(state, "Ranking CachyOS mirrors", "cachy", &[], automatic)?;
+        } else {
+            append_log("[MIRRORS] CachyOS mirror list is recent; optimization skipped");
+        }
     }
-
-    if !exists("reflector") {
-        return Err("Reflector not installed".into());
-    }
-
-    let args = vec![
-        cfg.countries.clone(),
-        cfg.mirror_sort.clone(),
-        cfg.mirror_latest.to_string(),
-        cfg.mirror_count.to_string(),
-        cfg.mirror_age.to_string(),
-    ];
-
-    root(state, "Ranking Arch mirrors", "mirrors", &args, automatic)
+    Ok(())
 }
 
 fn update(cfg: &Config, state: &mut State, automatic: bool) -> Result<(), String> {
@@ -590,7 +650,7 @@ fn update(cfg: &Config, state: &mut State, automatic: bool) -> Result<(), String
         }
 
         if cfg.mirror_before {
-            mirrors(cfg, state, automatic)?;
+            mirrors(cfg, state, automatic, false)?;
         }
 
         let packages = if automatic {
@@ -649,11 +709,15 @@ pub fn run_job(cfg: &Config, state: &mut State, action: &str, automatic: bool) {
 
     rotate_log();
 
-    state.result_kind.clear();
-
-    if action == "update" {
-        state.aur_report.clear();
+    if state.history.is_empty() && !state.last_result.is_empty() {
+        crate::activity::remember(state, "previous");
     }
+    state.result_kind.clear();
+    state.last_result.clear();
+    state.mirror_notice.clear();
+    state.active_action = action.to_owned();
+
+    state.aur_report.clear();
 
     state.status = "Preparing transaction".into();
     state.last_attempt = Local::now().timestamp();
@@ -671,7 +735,7 @@ pub fn run_job(cfg: &Config, state: &mut State, action: &str, automatic: bool) {
     }
 
     let result = if action == "mirrors" {
-        validate(cfg).and_then(|_| mirrors(cfg, state, automatic))
+        validate(cfg).and_then(|_| mirrors(cfg, state, automatic, true))
     } else {
         update(cfg, state, automatic)
     };
@@ -688,6 +752,10 @@ pub fn run_job(cfg: &Config, state: &mut State, action: &str, automatic: bool) {
         Ok(()) => {
             state.result_kind = "success".into();
             state.last_result = "Completed successfully".into();
+            if !state.mirror_notice.is_empty() {
+                state.result_kind = "warning".into();
+                state.last_result = format!("Completed with warning: {}", state.mirror_notice);
+            }
 
             if action == "update" {
                 state.updated_at = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
@@ -715,6 +783,8 @@ pub fn run_job(cfg: &Config, state: &mut State, action: &str, automatic: bool) {
         let _ = resource::save_state(state);
         return;
     }
+    crate::activity::remember(state, action);
+    state.active_action.clear();
     if let Err(e) = resource::save_state(state) {
         append_log(&format!("[ERROR] Cannot persist final state: {e}"));
         return;
@@ -723,11 +793,13 @@ pub fn run_job(cfg: &Config, state: &mut State, action: &str, automatic: bool) {
     if exists("notify-send") {
         if let Ok(mut child) = Command::new("notify-send")
             .arg("-u")
-            .arg(if state.result_kind == "success" {
-                "normal"
-            } else {
-                "critical"
-            })
+            .arg(
+                if matches!(state.result_kind.as_str(), "success" | "warning") {
+                    "normal"
+                } else {
+                    "critical"
+                },
+            )
             .arg("Aurora Update")
             .arg(&state.last_result)
             .spawn()
@@ -999,6 +1071,7 @@ fn run_aur(cfg: &Config, state: &mut State) -> Result<(), String> {
     if selection.accepted.is_empty() {
         return aur_resolver::finish(state, selection, Ok(()));
     }
+    aur_resolver::retry_guard(state, &mut selection)?;
 
     let mut args = vec![
         "-Sa".to_owned(),

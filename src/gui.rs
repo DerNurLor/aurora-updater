@@ -115,7 +115,10 @@ fn signature(name: &str) -> Option<(SystemTime, u64)> {
     Some((meta.modified().ok()?, meta.len()))
 }
 
-fn reader(ctx: egui::Context) -> Receiver<Snapshot> {
+fn reader(
+    ctx: egui::Context,
+    log_visible: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Receiver<Snapshot> {
     let (tx, rx) = mpsc::sync_channel(1);
 
     thread::spawn(move || {
@@ -125,6 +128,7 @@ fn reader(ctx: egui::Context) -> Receiver<Snapshot> {
         let mut first = true;
         let mut wake = crate::runtime::Wake::new();
         let mut tail = crate::runtime::LogTail::default();
+        let mut log_was_visible = false;
 
         loop {
             let current_state = signature("state.json");
@@ -137,13 +141,18 @@ fn reader(ctx: egui::Context) -> Receiver<Snapshot> {
                 None
             };
 
-            let log = if first || current_log != previous_log {
+            let visible = log_visible.load(std::sync::atomic::Ordering::Relaxed);
+            let log = if visible && (!log_was_visible || first || current_log != previous_log) {
                 Some(crate::transfer::clean_terminal(
                     &tail.read(&file("updates.log")),
                 ))
             } else {
                 None
             };
+            if !visible && log_was_visible {
+                tail = crate::runtime::LogTail::default();
+            }
+            log_was_visible = visible;
 
             let progress = if first || current_progress != previous_progress {
                 Some(read::<crate::transfer::Progress>(
@@ -185,6 +194,8 @@ fn reader(ctx: egui::Context) -> Receiver<Snapshot> {
                     "transaction-progress.json",
                     "tray-navigation.json",
                     "tray-close",
+                    "tray-exit",
+                    "auth-lifetime.json",
                 ],
             );
             // Coalesce bursts of compiler output without polling at idle.
@@ -241,6 +252,7 @@ pub struct Aurora {
     installed: HashSet<String>,
     log: String,
     runtime_sample: String,
+    log_visible: std::sync::Arc<std::sync::atomic::AtomicBool>,
     admin: Access,
 
     page: Page,
@@ -277,6 +289,7 @@ impl Aurora {
         let config: Config = read("config.json");
 
         let saved = serde_json::to_string(&config).unwrap_or_default();
+        let log_visible = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
 
         Self {
             source_editor: crate::source_editor::SourceEditor::new(),
@@ -289,7 +302,8 @@ impl Aurora {
             theme_applied: prefs,
 
             state: State::default(),
-            receiver: reader(cc.egui_ctx.clone()),
+            receiver: reader(cc.egui_ctx.clone(), log_visible.clone()),
+            log_visible,
             installed: HashSet::new(),
             log: String::new(),
             runtime_sample: String::new(),
@@ -369,6 +383,18 @@ impl Aurora {
     }
 
     fn go(&mut self, page: Page) {
+        if self.page != page {
+            let visible = page == Page::Activity;
+            self.log_visible
+                .store(visible, std::sync::atomic::Ordering::Relaxed);
+            if visible {
+                self.log = crate::transfer::clean_terminal(
+                    &crate::runtime::LogTail::default().read(&file("updates.log")),
+                );
+            } else {
+                self.log = String::new();
+            }
+        }
         self.page = page;
     }
 
@@ -391,7 +417,9 @@ impl Aurora {
             }
 
             if let Some(log) = snapshot.log {
-                self.log = log;
+                if self.page == Page::Activity {
+                    self.log = log;
+                }
             }
         }
 
@@ -722,6 +750,7 @@ impl Aurora {
                 && !self.state.last_result.is_empty()
                 && self.state.last_result != "Completed successfully");
         let partial = self.state.result_kind == "partial";
+        let warning = self.state.result_kind == "warning";
         let database_warning = self.state.aur_report.contains("Existing database warning:");
         let source_errors = self
             .state
@@ -731,6 +760,7 @@ impl Aurora {
             .count();
         if !failed
             && !partial
+            && !warning
             && !database_warning
             && source_errors == 0
             && self.state.aur_report.is_empty()
@@ -739,7 +769,7 @@ impl Aurora {
         }
         let color = if failed {
             p.danger
-        } else if partial || database_warning || source_errors > 0 {
+        } else if partial || warning || database_warning || source_errors > 0 {
             p.warning
         } else {
             p.muted
@@ -752,6 +782,8 @@ impl Aurora {
                         "Update failed"
                     } else if partial {
                         "Partial update"
+                    } else if warning {
+                        "Completed with warning"
                     } else if database_warning {
                         "Existing dependency warning"
                     } else if source_errors > 0 {
@@ -771,10 +803,10 @@ impl Aurora {
         egui::CollapsingHeader::new("Transaction report and warnings").default_open(false).show(ui, |ui| {
 d::divider(ui);
                 ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(color, if failed { "Update failed" } else if partial { "Update partially completed" } else if source_errors > 0 { "Source check failed" } else if database_warning { "Existing dependency warning" } else { "Last update report" });
+                    ui.colored_label(color, if failed { "Update failed" } else if partial { "Update partially completed" } else if warning { "Completed with warning" } else if source_errors > 0 { "Source check failed" } else if database_warning { "Existing dependency warning" } else { "Last update report" });
                     if source_errors > 0 { d::caption(ui,format!("{source_errors} source errors")); }
                 });
-                if failed || partial {
+                if failed || partial || warning {
                     let message: String = self.state.last_result.chars().take(400).collect();
                     ui.add(egui::Label::new(RichText::new(message).size(12.0).color(color)).wrap());
                 }
@@ -803,7 +835,7 @@ d::divider(ui);
     }
 
     fn transaction_result_panel(&mut self, ctx: &egui::Context, p: Palette) {
-        if self.page == Page::Activity {
+        if self.page == Page::Activity || self.state.busy {
             return;
         }
         // Avoid allocating an empty panel when there is no report.
@@ -811,6 +843,7 @@ d::divider(ui);
             && self.state.sources.iter().all(|s| s.error.is_empty())
             && self.state.result_kind != "error"
             && self.state.result_kind != "partial"
+            && self.state.result_kind != "warning"
             && (self.state.busy
                 || !self.state.result_kind.is_empty()
                 || self.state.last_result.is_empty()
@@ -1656,6 +1689,7 @@ d::divider(ui);
         self.transfer.countries_ui(ui, &mut self.config.countries);
 
         d::section(ui, "Run mirror ranking");
+        d::caption(ui,"Automatic pre-update ranking skips lists updated within seven days. Manual ranking always runs; a known API timeout preserves an unchanged Arch list.");
 
         ui.horizontal(|ui| {
             if d::action(ui, "Rank mirrors now", true, !self.state.busy).clicked() {
@@ -1879,29 +1913,118 @@ d::divider(ui);
     fn activity(&mut self, ui: &mut egui::Ui) {
         let p = d::palette(ui);
 
-        d::heading(ui, "Activity", "Transaction output and diagnostics.");
-        if ui.button("Measure GUI memory").clicked() {
-            self.runtime_sample = crate::runtime::own_memory();
+        d::heading(ui, "Activity", "Current operations and recent results.");
+        d::panel(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(if self.state.busy && !self.state.active_action.is_empty() {
+                        crate::activity::label(&self.state.active_action)
+                    } else if self.state.busy {
+                        "Checking sources"
+                    } else {
+                        "Aurora is ready"
+                    })
+                    .strong(),
+                );
+                d::caption(ui, crate::lifetime::status());
+            });
+            if self.state.busy {
+                self.transfer.compact_ui(ui, &self.state);
+                self.transfer.activity_ui(ui, &self.state);
+            } else {
+                d::caption(ui, "No operation is running");
+            }
+        });
+        d::section(ui, "Recent activity");
+        if self.state.history.is_empty() {
+            if !self.state.busy && !self.state.last_result.is_empty() {
+                d::panel(ui, |ui| {
+                    ui.label("Previous operation");
+                    ui.label(crate::activity::summary(
+                        &self.state.result_kind,
+                        &self.state.last_result,
+                    ));
+                });
+            } else {
+                d::caption(ui, "No recorded operations yet");
+            }
+        } else {
+            for entry in self.state.history.iter().take(1) {
+                d::panel(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(crate::activity::label(&entry.action)).strong());
+                        let color = match entry.kind.as_str() {
+                            "success" => p.success,
+                            "warning" | "partial" => p.warning,
+                            _ => p.danger,
+                        };
+                        ui.colored_label(color, &entry.summary);
+                    });
+                    if let Some(t) = chrono::DateTime::from_timestamp(entry.attempt, 0) {
+                        d::caption(
+                            ui,
+                            t.with_timezone(&chrono::Local)
+                                .format("%d %b %H:%M")
+                                .to_string(),
+                        );
+                    }
+                    if !entry.warning.is_empty() {
+                        d::caption(ui, &entry.warning);
+                    }
+                });
+            }
+            if self.state.history.len() > 1 {
+                ui.collapsing("Older operations", |ui| {
+                    for entry in self.state.history.iter().skip(1) {
+                        ui.label(format!(
+                            "{} — {}",
+                            crate::activity::label(&entry.action),
+                            entry.summary
+                        ));
+                    }
+                });
+            }
         }
-        if !self.runtime_sample.is_empty() {
-            d::caption(ui, &self.runtime_sample);
+        if !self.state.busy {
+            if let Some(memo) = self.state.aur_failure.as_ref() {
+                d::panel(ui, |ui| {
+                    ui.label(RichText::new("AUR retry protection").strong());
+                    d::caption(ui,format!("{} target(s): {}. Identical failed plans are paused; resolve the cause before allowing one retry.",memo.targets.len(),memo.category));
+                    if crate::activity::retry_granted(memo.attempt) {
+                        d::caption(ui, "One retry permitted for up to 10 minutes");
+                    } else if d::action(
+                        ui,
+                        "Allow one retry",
+                        false,
+                        crate::desktop::operation_available(),
+                    )
+                    .clicked()
+                    {
+                        if let Err(e) = crate::activity::grant_retry(memo) {
+                            self.notice = e.to_string();
+                        }
+                    }
+                });
+            }
         }
-        d::caption(
-            ui,
-            "Use tools/profile_runtime.py for the combined GUI, daemon and authorization budget.",
-        );
-        ui.label(format!(
-            "Administrator session: {}",
-            crate::lifetime::status()
-        ));
-
-        backend::resource::activity_ui(ui, &self.state);
-        self.transfer.activity_ui(ui, &self.state);
-        self.transaction_result(ui, p, true);
-
-        if !self.state.last_result.is_empty() {
-            d::caption(ui, &self.state.last_result);
-        }
+        ui.collapsing("Advanced diagnostics", |ui| {
+            backend::resource::activity_ui(ui, &self.state);
+            if !self.state.busy {
+                self.transaction_result(ui, p, true);
+                if !self.state.last_result.is_empty() {
+                    ui.collapsing("Last result details", |ui| {
+                        ui.label(&self.state.last_result);
+                    });
+                }
+            }
+            if ui.button("Measure GUI memory").clicked() {
+                self.runtime_sample = crate::runtime::own_memory();
+            }
+            if !self.runtime_sample.is_empty() {
+                d::caption(ui, &self.runtime_sample);
+            }
+        });
+        d::section(ui, "Transaction log");
 
         ui.horizontal(|ui| {
             d::icon(ui, Icon::Search, p.muted);
@@ -2446,7 +2569,7 @@ impl eframe::App for Aurora {
             if ctx.input(|i| i.viewport().close_requested()) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             }
-        } else if crate::desktop::take_close() {
+        } else if crate::desktop::exit_requested() || crate::desktop::take_close() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }

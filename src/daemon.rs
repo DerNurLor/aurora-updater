@@ -143,13 +143,24 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             continue;
         }
 
+        if crate::desktop::exit_requested() {
+            // Gate is held, state is idle. Discard not-yet-started requests, not running work.
+            for action in ["check", "update", "mirrors", "auth", "auth-close"] {
+                let _ = take_request(action);
+            }
+        }
         if crate::desktop::exit_if_idle(&state) {
             // No update lock or live transaction can be present at this point.
             let _ = take_request("auth");
             let _ = take_request("auth-close");
+            let start = Instant::now();
             if let Some(s) = session.take() {
                 s.close();
             }
+            eprintln!(
+                "Aurora: authorization and daemon exit ready after {} ms",
+                start.elapsed().as_millis()
+            );
             return Ok(());
         }
 
@@ -253,7 +264,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 
         FileExt::unlock(&gate)?;
 
-        wake.wait(Duration::from_secs(10), EVENTS);
+        if crate::desktop::exit_requested() {
+            thread::sleep(Duration::from_millis(100));
+        } else {
+            wake.wait(Duration::from_secs(10), EVENTS);
+        }
     }
 }
 

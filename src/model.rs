@@ -81,6 +81,12 @@ pub struct Source {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
+    pub(crate) history: Vec<crate::activity::Entry>,
+    pub(crate) aur_failure: Option<crate::activity::FailureMemo>,
+    pub(crate) active_action: String,
+    pub(crate) mirror_notice: String,
+    pub(crate) mirror_retry_after: i64,
+
     // Persistent transaction diagnostics.
     pub result_kind: String,
     pub aur_report: String,

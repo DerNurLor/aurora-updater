@@ -43,6 +43,10 @@ pub fn set_paused(value: bool) {
 pub fn request_exit() {
     if let Err(e) = fs::write(file("tray-exit"), []) {
         eprintln!("Cannot request exit: {e}");
+    } else {
+        println!("Aurora: Quit requested");
+        let _ = fs::write(file("tray-close"), []);
+        request_quick_close();
     }
 }
 
@@ -82,7 +86,7 @@ pub fn operation_available() -> bool {
 }
 
 pub fn commands_pending() -> bool {
-    file("tray-navigation.json").exists() || file("tray-close").exists()
+    file("tray-navigation.json").exists() || file("tray-close").exists() || exit_requested()
 }
 
 pub fn take_navigation() -> Option<String> {

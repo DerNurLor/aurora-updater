@@ -12,6 +12,7 @@ const RULES: &[(&str,&[&str],&str)] = &[
     ("Storage exhausted", &["no space left on device", "disk quota exceeded"], "Free space in build/cache directories after reviewing their contents."),
     ("Build interrupted", &["killed signal", "terminated signal", "signal: 9", "signal: 15", "out of memory", "cannot allocate memory"], "Inspect ARG, kernel/systemd logs and memory pressure; a signal alone does not establish OOM."),
     ("Dependency unavailable", &["could not resolve all dependencies", "missing dependencies", "dependency not found", "unresolvable package conflicts", "failed to prepare transaction"], "Replan against actual installed versions; defer dependent packages until prerequisites are available."),
+    ("Unicode filename access", &["failed to create md5 hash for file", "malformed input or input contains unmappable characters"], "Verify native filesystem encoding and UTF-8 build locale; inspect the source filename before retrying."),
     ("Compiler/build failure", &["fatal error:", "cmake error", "undefined reference", "could not compile", "failed to run custom build command", "build failed"], "Review the earliest compiler diagnostic rather than only the final helper exit code."),
 ];
 impl Findings {
